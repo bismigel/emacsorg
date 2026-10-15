@@ -124,7 +124,8 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
 
 ;; Set font. Prefer the platform's intended Inconsolata Nerd Font variant, but
 ;; fall back to whichever variant is actually installed so a missing font never
-;; aborts startup. Windows and WSL get the larger 200pt size; native Linux 140pt.
+;; aborts startup. Windows, WSL, and the Kalachuchi-PC workstation get the larger
+;; 200pt size; other native Linux hosts 140pt.
 (let* ((windows-p (eq system-type 'windows-nt))
        (wsl-p (or (getenv "WSL_DISTRO_NAME")
                   (and (eq system-type 'gnu/linux)
@@ -132,6 +133,7 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
                        (with-temp-buffer
                          (insert-file-contents "/proc/version")
                          (string-match-p "microsoft" (downcase (buffer-string)))))))
+       (this-machine-p (string-match-p "Kalachuchi-PC" (system-name)))
        (candidates (if windows-p
                        '("Inconsolata Nerd Font"
                          "Inconsolata Nerd Font Mono")
@@ -144,7 +146,7 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
       (set-face-attribute 'default nil
                           :font font
                           :weight 'semilight
-                          :height (if (or windows-p wsl-p) 200 140))
+                          :height (if (or windows-p wsl-p this-machine-p) 200 140))
     (error (message "Could not set default font %s: %s"
                     font (error-message-string err)))))
 
