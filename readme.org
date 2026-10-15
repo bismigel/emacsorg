@@ -1129,28 +1129,7 @@ parser as `next-error' / `M-g n'."
   (ghostel--rebuild-semi-char-keymap)
   ;; Name every Ghostel buffer after its directory, and keep it in sync
   ;; across `cd' (OSC 7).
-  (setq ghostel-buffer-name-function #'ghostel-buffer-name-by-directory)
-  ;; Pick an existing Ghostel buffer or start a new terminal.
-  (defun my/ghostel-switch ()
-    "Select a Ghostel buffer with consult, or create a new terminal."
-    (interactive)
-    (require 'consult)
-    (let* ((sessions (mapcar #'buffer-name
-                             (seq-filter
-                              (lambda (b)
-                                (with-current-buffer b
-                                  (derived-mode-p 'ghostel-mode)))
-                              (buffer-list))))
-           (choice (consult--read
-                    (append sessions '("[new terminal]"))
-                    :prompt "ghostel: "
-                    :require-match t
-                    :sort nil
-                    :category 'buffer)))
-      (if (equal choice "[new terminal]")
-          (ghostel)
-        (switch-to-buffer choice))))
-  (global-set-key (kbd "C-c T") #'my/ghostel-switch))
+  (setq ghostel-buffer-name-function #'ghostel-buffer-name-by-directory))
 
 ;; multi-ghostel - directory-scoped reuse, always-new sessions, and a
 ;; togglable dedicated terminal window.  Not on MELPA yet, so install it
@@ -1170,6 +1149,7 @@ parser as `next-error' / `M-g n'."
   :ensure t
   :hook (after-init . consult-ghostel-mode)
   :bind (("C-x m" . consult-ghostel)
+         ("C-c T" . consult-ghostel)
          :map project-prefix-map
          ("m" . consult-ghostel-project)))
 #+end_src
