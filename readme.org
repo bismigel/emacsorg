@@ -1371,7 +1371,7 @@ Herdr is the terminal runtime for coding agents. The Emacs side lives in
 The source is linked into =~/.emacs.d/herdr= by the NixOS Home Manager config.
 
 #+begin_src emacs-lisp
-(add-to-list 'load-path (expand-file-name "~/.emacs.d/herdr"))
+(add-to-list 'load-path (locate-user-emacs-file "herdr"))
 (require 'herdr-ui)
 (global-set-key (kbd "C-c h") #'herdr-ui)
 #+end_src
