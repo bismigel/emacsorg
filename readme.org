@@ -1360,3 +1360,18 @@ Opens in Windows Chrome under WSL, otherwise in the default browser."
 ;; Skip font lock on input to reduce rendering overhead
 (setq redisplay-skip-fontification-on-input t)
 #+end_src
+
+* Herdr
+:PROPERTIES:
+:CUSTOM_ID: herdr
+:END:
+
+Herdr is the terminal runtime for coding agents. The Emacs side lives in
+=roman/herdr.el= and connects to the running Herdr server over its Unix socket.
+The source is linked into =~/.emacs.d/herdr= by the NixOS Home Manager config.
+
+#+begin_src emacs-lisp
+(add-to-list 'load-path (expand-file-name "~/.emacs.d/herdr"))
+(require 'herdr-ui)
+(global-set-key (kbd "C-c h") #'herdr-ui)
+#+end_src
