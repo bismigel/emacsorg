@@ -97,10 +97,7 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
 
 (package-initialize)
 
-;; Bootstrap use-package
-(unless (package-installed-p 'use-package)
-  (package-install 'use-package))
-
+;; use-package ships with Emacs 29+; no bootstrap needed.
 (require 'use-package)
 (setq use-package-always-ensure t)
 
@@ -282,13 +279,15 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
 
 * Undo & Navigation
 #+begin_src emacs-lisp
-;; Persistent undo history
+;; Persistent undo history with the visual tree (C-x u)
 (use-package undo-tree
-  :defer t
+  :demand t
   :config
   (let ((undo-dir (expand-file-name "undo-tree/" user-emacs-directory)))
     (make-directory undo-dir t)
     (setq undo-tree-history-directory-alist `(("." . ,undo-dir))))
+  (setq undo-tree-visualizer-timestamps t
+        undo-tree-visualizer-diff t)
   (global-undo-tree-mode))
 
 ;; Buffer cycling / window navigation
@@ -509,11 +508,13 @@ Works like Projectile's bottom-up detection - no git required."
 
 * Dired
 #+begin_src emacs-lisp
-(use-package dired-hide-dotfiles
-  :hook (dired-mode . dired-hide-dotfiles-mode)
+(use-package dired-x
+  :ensure nil
+  :hook (dired-mode . dired-omit-mode)
   :bind (:map dired-mode-map
-         ("." . dired-hide-dotfiles-mode))
+         ("." . dired-omit-mode))
   :config
+  (setopt dired-omit-files (concat dired-omit-files "\\|\\`\\."))
   (setq dired-kill-when-opening-new-dired-buffer t))
 
 ;;; Dired: keep slow/remote buffers, auto-kill fast local ones on navigation
@@ -576,27 +577,19 @@ listing took longer than `my-dired-open-slow-seconds'."
 
 * Tree-sitter
 #+begin_src emacs-lisp
-;; treesit-auto handles mode switching. Grammars are provided declaratively
-;; by Nix (see home/emacs.nix) and exposed through EMACS_TREESIT_GRAMMARS, so
-;; never try to clone/compile them with a C compiler.
-(use-package treesit-auto
+;; Emacs 31 natively remaps to tree-sitter modes. Grammar installation is
+;; disabled: grammars are provided declaratively by Nix (see home/emacs.nix)
+;; and exposed through EMACS_TREESIT_GRAMMARS, so never clone/compile them.
+(use-package treesit
+  :ensure nil
   :if (and (fboundp 'treesit-available-p) (treesit-available-p))
-  :demand t
   :custom
-  (treesit-auto-install nil)
+  (treesit-enabled-modes t)
+  (treesit-auto-install-grammar 'never)
   :config
   (when-let* ((dir (getenv "EMACS_TREESIT_GRAMMARS"))
               ((file-directory-p dir)))
-    (add-to-list 'treesit-extra-load-path dir))
-  (let ((nix-recipe (make-treesit-auto-recipe
-                     :lang 'nix
-                     :ts-mode 'nix-ts-mode
-                     :remap 'nix-mode
-                     :url "https://github.com/nix-community/tree-sitter-nix"
-                     :revision "master"
-                     :source-dir "src")))
-    (add-to-list 'treesit-auto-recipe-list nix-recipe))
-  (global-treesit-auto-mode))
+    (setopt treesit-extra-load-path (list dir))))
 
 (use-package nix-ts-mode
   :mode "\\.nix\\'")
@@ -834,15 +827,17 @@ Uses region if active, otherwise word at point (adds .h if no extension)."
   (setf (alist-get 'typescript-ts-mode apheleia-mode-alist) 'prettier)
   (setf (alist-get 'tsx-ts-mode     apheleia-mode-alist) 'prettier)
   (setf (alist-get 'yaml-mode       apheleia-mode-alist) 'prettier)
-  (setf (alist-get 'json-mode       apheleia-mode-alist) 'prettier))
+  (setf (alist-get 'yaml-ts-mode    apheleia-mode-alist) 'prettier)
+  (setf (alist-get 'json-mode       apheleia-mode-alist) 'prettier)
+  (setf (alist-get 'json-ts-mode    apheleia-mode-alist) 'prettier)
+  (setf (alist-get 'js-json-mode    apheleia-mode-alist) 'prettier))
   #+end_src
 
 ** Major mode settings
 #+begin_src emacs-lisp
-(use-package json-mode       :defer t :mode "\\.json\\'")
-(use-package yaml-mode       :defer t :mode "\\.ya?ml\\'")
+;; JSON, YAML, and Dockerfile modes are built in (Emacs 31); the tree-sitter
+;; variants are enabled by `treesit-enabled-modes' above.
 (use-package terraform-mode  :defer t :mode "\\.tf\\'")
-(use-package dockerfile-mode :defer t :mode "Dockerfile\\'")
 
 (dolist (pattern '("\\.k8s\\.ya?ml\\'"
                    "k8s/.*\\.ya?ml\\'"
@@ -850,7 +845,7 @@ Uses region if active, otherwise word at point (adds .h if no extension)."
                    "values\\.yaml\\'"
                    "templates/.*\\.yaml\\'"
                    "templates/.*\\.tpl\\'"))
-  (add-to-list 'auto-mode-alist `(,pattern . yaml-mode)))
+  (add-to-list 'auto-mode-alist `(,pattern . yaml-ts-mode)))
   #+end_src
 ** Yasnippet
 #+begin_src emacs-lisp
