@@ -90,19 +90,18 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
         ("gnu"          . "https://raw.githubusercontent.com/d12frosted/elpa-mirror/master/gnu/")
         ("nongnu"       . "https://raw.githubusercontent.com/d12frosted/elpa-mirror/master/nongnu/")))
 
-(condition-case err
-    (package-refresh-contents)
-  (error (message "package-refresh-contents failed: %s"
-                  (error-message-string err))))
-
 (package-initialize)
+
+;; Refresh only when there is no cached archive index.
+(unless package-archive-contents
+  (condition-case err
+      (package-refresh-contents)
+    (error (message "package-refresh-contents failed: %s"
+                    (error-message-string err)))))
 
 ;; use-package ships with Emacs 29+; no bootstrap needed.
 (require 'use-package)
 (setq use-package-always-ensure t)
-
-;; Suppress byte-compilation warnings
-(setq byte-compile-warnings '(not obsolete cl-functions))
 #+end_src
 
 * UI Settings
@@ -119,35 +118,42 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
 ;; Load theme
 (load-file (expand-file-name "config/theme.el" user-emacs-directory))
 
-;; Set font. Prefer the platform's intended Inconsolata Nerd Font variant, but
-;; fall back to whichever variant is actually installed so a missing font never
-;; aborts startup. Windows, WSL, and the Kalachuchi-PC workstation get the larger
-;; 200pt size; other native Linux hosts 140pt.
-(let* ((windows-p (eq system-type 'windows-nt))
-       (wsl-p (or (getenv "WSL_DISTRO_NAME")
-                  (and (eq system-type 'gnu/linux)
-                       (file-readable-p "/proc/version")
-                       (with-temp-buffer
-                         (insert-file-contents "/proc/version")
-                         (string-match-p "microsoft" (downcase (buffer-string)))))))
-       (this-machine-p (string-match-p "Kalachuchi-PC" (system-name)))
-       (candidates (if windows-p
-                       '("Inconsolata Nerd Font"
-                         "Inconsolata Nerd Font Mono")
-                     '("InconsolataGo Nerd Font Mono"
-                       "Inconsolata Nerd Font Mono"
-                       "Inconsolata Nerd Font")))
-       (font (or (seq-find (lambda (f) (find-font (font-spec :name f))) candidates)
-                 (car candidates))))
-  (condition-case err
-      (set-face-attribute 'default nil
-                          :font font
-                          :weight 'semilight
-                          :height (if (or windows-p wsl-p this-machine-p) 200 140))
-    (error (message "Could not set default font %s: %s"
-                    font (error-message-string err)))))
+;; Set font (GUI/daemon only; terminal frames use the terminal's font).
+;; Prefer the platform's intended Inconsolata Nerd Font variant, but fall
+;; back to whichever variant is actually installed so a missing font never
+;; aborts startup. Windows, WSL, and the Kalachuchi-PC workstation get the
+;; larger 200pt size; other native Linux hosts 140pt.
+(when (or (display-graphic-p) (daemonp))
+  (let* ((windows-p (eq system-type 'windows-nt))
+         (wsl-p (or (getenv "WSL_DISTRO_NAME")
+                    (and (eq system-type 'gnu/linux)
+                         (file-readable-p "/proc/version")
+                         (with-temp-buffer
+                           (insert-file-contents "/proc/version")
+                           (string-match-p "microsoft" (downcase (buffer-string)))))))
+         (this-machine-p (string-match-p "Kalachuchi-PC" (system-name)))
+         (candidates (if windows-p
+                         '("Inconsolata Nerd Font"
+                           "Inconsolata Nerd Font Mono")
+                       '("InconsolataGo Nerd Font Mono"
+                         "Inconsolata Nerd Font Mono"
+                         "Inconsolata Nerd Font")))
+         (font (or (seq-find (lambda (f) (find-font (font-spec :name f))) candidates)
+                   (car candidates))))
+    (condition-case err
+        (set-face-attribute 'default nil
+                            :font font
+                            :weight 'semilight
+                            :height (if (or windows-p wsl-p this-machine-p) 200 140))
+      (error (message "Could not set default font %s: %s"
+                      font (error-message-string err))))))
 
-(set-frame-parameter nil 'alpha-background 95)
+(defun my/set-alpha-background (&optional frame)
+  "Apply the alpha background to graphical FRAME."
+  (when (display-graphic-p frame)
+    (set-frame-parameter frame 'alpha-background 95)))
+(my/set-alpha-background)
+(add-hook 'after-make-frame-functions #'my/set-alpha-background)
 #+end_src
 
 * Editor Settings
@@ -157,10 +163,23 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
 
 ;; Relative line numbers - stable width so text doesn't jump at line 100/1000
 (setq display-line-numbers-type  'relative
-      display-line-numbers-width 8
+      display-line-numbers-width 4
       display-line-numbers-widen t)
 (add-hook 'text-mode-hook #'display-line-numbers-mode)
 (add-hook 'prog-mode-hook  #'display-line-numbers-mode)
+
+(defun my/apply-display-defaults (&optional frame)
+  "Apply GUI/TTY layout defaults for FRAME."
+  (if (display-graphic-p frame)
+      (setq split-width-threshold 170
+            split-height-threshold nil
+            split-window-preferred-direction 'horizontal)
+    (setq split-width-threshold 100
+          split-height-threshold 20
+          split-window-preferred-direction 'vertical)))
+(my/apply-display-defaults)
+(add-hook 'window-setup-hook #'my/apply-display-defaults)
+(add-hook 'after-make-frame-functions #'my/apply-display-defaults)
 
 ;; Delete selection mode
 (delete-selection-mode 1)
@@ -184,18 +203,20 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
 ;; Highlight current line
 (global-hl-line-mode 1)
 
-;; 1. The modern standard for smooth scrolling (Emacs 29+)
-(pixel-scroll-precision-mode 1)
+;; The modern standard for smooth scrolling (GUI only)
+(when (display-graphic-p)
+  (pixel-scroll-precision-mode 1))
 
-;; 2. Keep cursor at the same screen position
+;; Keep cursor at the same screen position
 (setq scroll-preserve-screen-position t)
 
-;; 3. Prevent the "jump" when cursor hits the edge
+;; Prevent the "jump" when cursor hits the edge
 (setq scroll-conservatively 101)
 
-;; Prefer vertical (side-by-side) splits on widescreen monitors
-(setq split-width-threshold  170
-      split-height-threshold nil)
+;; Terminal mouse: wheel scrolls 3 lines per notch, 5 with Shift.
+(xterm-mouse-mode 1)
+(setq mouse-wheel-scroll-amount '(3 ((shift) . 5))
+      mouse-wheel-progressive-speed nil)
 
 ;; Disable line wrap
 (setq-default truncate-lines t)
@@ -279,32 +300,31 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
 
 * Undo & Navigation
 #+begin_src emacs-lisp
-;; Persistent undo history with the visual tree (C-x u)
+;; In-session undo history with the visual tree (C-x u)
 (use-package undo-tree
   :demand t
   :config
-  (let ((undo-dir (expand-file-name "undo-tree/" user-emacs-directory)))
-    (make-directory undo-dir t)
-    (setq undo-tree-history-directory-alist `(("." . ,undo-dir))))
-  (setq undo-tree-visualizer-timestamps t
+  (setq undo-tree-auto-save-history nil
+        undo-tree-visualizer-timestamps t
         undo-tree-visualizer-diff t)
-  (global-undo-tree-mode))
+  (global-undo-tree-mode 1))
 
 ;; Buffer cycling / window navigation
-(global-set-key (kbd "C-<tab>") #'ido-switch-buffer)
-(global-set-key (kbd "C-6")     #'previous-buffer)
-(global-set-key (kbd "C-S-h")   #'previous-buffer)
-(global-set-key (kbd "C-S-l")   #'next-buffer)
 (global-set-key (kbd "M-o")     #'other-window)
-;; M-O (Shift + M-o) → previous window
-(global-set-key (kbd "M-O")
-                (lambda ()
-                  (interactive)
-                  (other-window -1)))
-;; C-0 → kill current buffer
-(global-set-key (kbd "C-0")     #'kill-current-buffer)
+(global-set-key (kbd "M-O")     #'other-window-backward)
+(global-set-key (kbd "C-c k")   #'kill-current-buffer)
+;; C-x k then k k k ... kills the current buffer repeatedly.
+(defvar my/kill-buffer-repeat-map
+  (let ((map (make-sparse-keymap)))
+    (keymap-set map "k" #'kill-current-buffer)
+    map)
+  "Repeat map for `kill-current-buffer'.")
+(put 'kill-current-buffer 'repeat-map 'my/kill-buffer-repeat-map)
+(global-set-key (kbd "C-x k") #'kill-current-buffer)
 (global-set-key (kbd "M-j")     #'duplicate-dwim)
 (global-set-key (kbd "C-M-z")   #'delete-pair)
+;; Repeat navigation with the final key: C-x o o ..., C-x O O ...
+(repeat-mode 1)
 
 ;; Move current line/region up or down
 (use-package move-text
@@ -324,23 +344,45 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
 #+end_src
 
 * Completion Framework
-** FIDO + ICOMPLETE
+** ICOMPLETE VERTICAL
 #+begin_src emacs-lisp
+;; Plain Icomplete-vertical, not fido: global completion styles (including
+;; orderless) still apply.  In-buffer suggestions come from completion-preview.
 (use-package icomplete
   :ensure nil
-  :bind (:map icomplete-fido-mode-map
-              ("RET"        . icomplete-fido-ret)
-              ("<S-return>" . icomplete-fido-exit))
-  :hook
-  (after-init-hook . (lambda () (fido-vertical-mode 1)))
+  :bind (:map icomplete-minibuffer-map
+              ("C-n" . icomplete-forward-completions)
+              ("C-p" . icomplete-backward-completions)
+              ("RET" . icomplete-force-complete-and-exit)
+              ("C-j" . exit-minibuffer))
+  :hook (after-init . (lambda ()
+                        (fido-mode -1)
+                        (icomplete-vertical-mode 1)))
   :config
   (setq icomplete-delay-completions-threshold 0
         icomplete-compute-delay               0
         icomplete-show-matches-on-no-input    t
         icomplete-hide-common-prefix          nil
-        icomplete-prospects-height            10
+        icomplete-separator                   " . "
         icomplete-max-delay-chars             0
-        icomplete-scroll                      t))
+        icomplete-scroll                      t
+        icomplete-vertical-render-prefix-indicator t)
+  (global-set-key (kbd "M-/") #'completion-at-point))
+
+(use-package completion-preview
+  :ensure nil
+  :hook ((prog-mode . completion-preview-mode)
+         (text-mode . completion-preview-mode)))
+#+end_src
+** ORDERLESS
+#+begin_src emacs-lisp
+;; Orderless matches space-separated components in any order.  It works
+;; with Icomplete and Consult.
+(use-package orderless
+  :ensure t
+  :custom
+  (completion-styles '(orderless basic))
+  (completion-category-overrides '((file (styles basic partial-completion)))))
 #+end_src
 ** Consult - Enhanced search/navigation
 #+begin_src emacs-lisp
@@ -349,29 +391,17 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
   :ensure nil
   :defer t
   :custom
-  (xref-search-program 'ripgrep)
-  :config
-  (setq xref-show-xrefs-function       #'consult-xref
-        xref-show-definitions-function #'consult-xref))
+  (xref-search-program 'ripgrep))
 
 (use-package consult
   :defer t
-  :bind (("C-x b"   . consult-buffer)
-         ("C-x 4 b" . consult-buffer-other-window)
-         ("C-x 5 b" . consult-buffer-other-frame)
-         ("C-x r b" . consult-bookmark)
-         ("C-x r x" . consult-register)
-         ("M-s s"   . consult-find)
+  :bind (("M-s s"   . consult-find)
          ("M-s /"   . consult-ripgrep)
          ("M-s g"   . consult-grep)
          ("M-s b"   . consult-buffer)
          ("M-s r"   . consult-recent-file)
          ("M-s l"   . consult-line)
-         ("M-s L"   . consult-line-multi)
-         ("M-y"     . consult-yank-pop)
-         ("C-h i"   . consult-info)
-         ("C-c m"   . consult-mode-command)
-         ("C-c k"   . consult-keep-lines))
+         ("M-s L"   . consult-line-multi))
   :custom
   (consult-find-args    "find . -not ( -path '*/.git/*' -prune )")
   (consult-ripgrep-args (concat "rg --null --line-buffered --color=never "
@@ -379,55 +409,15 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
                                 "--smart-case --no-heading --with-filename "
                                 "--line-number --search-zip "
                                 "--hidden --glob=!.git/"))
-  (consult-preview-key "C-S-p")
+  (consult-preview-key "M-P")
   (consult-narrow-key  "<"))
 
-;; Dired integration for consult keybindings
-(defun my/dired-setup-consult-keys ()
-  "Set up consult keybindings for dired mode."
-  (define-key dired-mode-map (kbd "M-s s") #'consult-find)
-  (define-key dired-mode-map (kbd "M-s /") #'consult-ripgrep)
-  (define-key dired-mode-map (kbd "M-s g") #'consult-grep)
-  (define-key dired-mode-map (kbd "M-s b") #'consult-buffer)
-  (define-key dired-mode-map (kbd "M-s r") #'consult-recent-file))
-
 (with-eval-after-load 'dired
-  (my/dired-setup-consult-keys)
-  (add-hook 'dired-mode-hook #'my/dired-setup-consult-keys t))
-#+end_src
-
-** Corfu - In-buffer completion
-#+begin_src emacs-lisp
-(use-package corfu
-  :demand t
-  :custom
-  (corfu-auto          t)
-  (corfu-auto-delay    0.2)
-  (corfu-auto-prefix   2)
-  (corfu-cycle         t)
-  (corfu-separator     ?\s)
-  (corfu-quit-at-boundary t)
-  (corfu-quit-no-match    t)
-  (corfu-preview-current  nil)
-  (corfu-preselect        'prompt)
-  (corfu-scroll-margin    5)
-  :bind (:map corfu-map
-         ("TAB"       . corfu-next)
-         ("<tab>"     . corfu-next)
-         ("S-TAB"     . corfu-previous)
-         ("<backtab>" . corfu-previous)
-         ("RET"       . corfu-insert)
-         ("<return>"  . corfu-insert))
-  :config
-  (global-corfu-mode)
-  (global-set-key (kbd "M-/") #'completion-at-point))
-
-(use-package corfu-popupinfo
-  :ensure nil
-  :after corfu
-  :hook (corfu-mode . corfu-popupinfo-mode)
-  :custom
-  (corfu-popupinfo-delay '(0.5 . 0.2)))
+  (keymap-set dired-mode-map "M-s s" #'consult-find)
+  (keymap-set dired-mode-map "M-s /" #'consult-ripgrep)
+  (keymap-set dired-mode-map "M-s g" #'consult-grep)
+  (keymap-set dired-mode-map "M-s b" #'consult-buffer)
+  (keymap-set dired-mode-map "M-s r" #'consult-recent-file))
 #+end_src
 
 ** Minibuffer
@@ -441,6 +431,19 @@ Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
   (read-file-name-completion-ignore-case   t)
   (enable-recursive-minibuffers            t)
   :config
+  ;; Icomplete/Completions refinements (LionyxML-style).
+  (setq completion-show-help              nil
+        completion-show-inline-help       nil
+        completions-detailed              t
+        completions-format                'one-column
+        completions-max-height            10
+        completions-sort                  'historical
+        completion-auto-select            t
+        minibuffer-visible-completions    'up-down
+        completion-eager-update           t
+        read-minibuffer-restore-windows   nil)
+  (keymap-set minibuffer-visible-completions-up-down-map "C-n" #'minibuffer-next-completion)
+  (keymap-set minibuffer-visible-completions-up-down-map "C-p" #'minibuffer-previous-completion)
   ;; Smarter C-g - closes minibuffer if open, quits region if inside it
   (define-advice keyboard-quit
       (:around (quit) quit-current-context)
@@ -470,7 +473,7 @@ otherwise."
 (use-package cape
   :ensure t
   :init
-  ;; Add cape backends to corfu globally
+  ;; Add cape backends to completion globally
   (add-hook 'completion-at-point-functions #'cape-dabbrev)  ;; words from open buffers
   (add-hook 'completion-at-point-functions #'cape-file)     ;; file paths
   (add-hook 'completion-at-point-functions #'cape-keyword)  ;; language keywords
@@ -487,8 +490,6 @@ otherwise."
   :ensure nil
   :demand t
   :bind-keymap ("C-x p" . project-prefix-map)
-  :bind (:map project-prefix-map
-         ("b" . consult-project-buffer))
   :config
   (defun my/project-find-root (dir)
     "Find project root by searching upward for marker files.
@@ -517,43 +518,6 @@ Works like Projectile's bottom-up detection - no git required."
   (setopt dired-omit-files (concat dired-omit-files "\\|\\`\\."))
   (setq dired-kill-when-opening-new-dired-buffer t))
 
-;;; Dired: keep slow/remote buffers, auto-kill fast local ones on navigation
-(defgroup my-dired nil
-  "Personal Dired tweaks."
-  :group 'dired)
-
-(defcustom my-dired-open-slow-seconds 4.0
-  "If a LOCAL Dired listing takes longer than this many seconds, keep that
-buffer when navigating instead of auto-killing it."
-  :type 'number
-  :group 'my-dired)
-
-(defvar-local my-dired-readin-start-time nil
-  "Time (`current-time') when this Dired buffer started listing its directory.")
-
-(defun my-dired-record-readin-start-time (&rest _args)
-  "Record when Dired starts reading/inserting the directory listing."
-  (setq my-dired-readin-start-time (current-time)))
-
-(defun my-dired-set-kill-flag-based-on-open-time-and-remote ()
-  "Set `dired-kill-when-opening-new-dired-buffer' for this buffer.
-Remote/TRAMP buffers are always kept.  Local buffers are kept when their
-listing took longer than `my-dired-open-slow-seconds'."
-  (setq-local dired-kill-when-opening-new-dired-buffer
-              (cond
-               ((file-remote-p default-directory) nil)
-               (my-dired-readin-start-time
-                (<= (float-time (time-subtract (current-time)
-                                               my-dired-readin-start-time))
-                    my-dired-open-slow-seconds))
-               (t nil))))
-
-(with-eval-after-load 'dired
-  (setq dired-kill-when-opening-new-dired-buffer nil)
-  (add-hook 'dired-before-readin-hook #'my-dired-record-readin-start-time)
-  (add-hook 'dired-after-readin-hook
-            #'my-dired-set-kill-flag-based-on-open-time-and-remote))
-
 #+end_src
 
 * Version Control
@@ -572,7 +536,11 @@ listing took longer than `my-dired-open-slow-seconds'."
          (magit-post-refresh . diff-hl-magit-post-refresh))
   :custom
   ;; diff-hl can be noisy/slow over TRAMP; skip it on remote buffers.
-  (diff-hl-disable-on-remote t))
+  (diff-hl-disable-on-remote t)
+  :config
+  ;; Fringes do not exist on TTY frames; use margin indicators there.
+  (unless (display-graphic-p)
+    (diff-hl-margin-mode 1)))
 #+end_src
 
 * Tree-sitter
@@ -597,20 +565,69 @@ listing took longer than `my-dired-open-slow-seconds'."
 #+end_src
 
 * Programming - LSP & Completion
+#+begin_src emacs-lisp
+(defvar my/language-modes
+  '((c c-mode c-ts-mode)
+    (c++ c++-mode c++-ts-mode)
+    (go go-mode go-ts-mode)
+    (python python-mode python-ts-mode)
+    (js js-mode js-ts-mode)
+    (typescript typescript-mode typescript-ts-mode)
+    (tsx tsx-ts-mode)
+    (json js-json-mode json-mode json-ts-mode)
+    (yaml yaml-mode yaml-ts-mode)
+    (dockerfile dockerfile-mode dockerfile-ts-mode)
+    (rust rust-mode rust-ts-mode)
+    (ruby ruby-mode ruby-ts-mode)
+    (css css-mode css-ts-mode)
+    (html html-mode mhtml-mode mhtml-ts-mode))
+  "Major modes grouped by language for tool configuration.")
+
+(defun my/language-modes-for (&rest langs)
+  "Return all major modes for LANGS."
+  (apply #'append
+         (mapcar (lambda (lang) (cdr (assq lang my/language-modes))) langs)))
+#+end_src
+
 ** DevDocs
 #+begin_src emacs-lisp
+(defvar my/devdocs-docs
+  '((python . "python~3.12")
+    (js . "javascript")
+    (typescript . "typescript")
+    (tsx . "typescript")
+    (css . "css")
+    (html . "html")
+    (rust . "rust")
+    (go . "go")
+    (c . "c")
+    (c++ . "cpp")
+    (ruby . "ruby~3.3"))
+  "DevDocs documentation slugs by language.")
+
+(defun my/devdocs-setup ()
+  "Set `devdocs-current-docs' based on `major-mode'."
+  (let ((docs (seq-some (lambda (pair)
+                          (when (memq major-mode
+                                      (cdr (assq (car pair) my/language-modes)))
+                            (cdr (assq (car pair) my/devdocs-docs))))
+                        my/devdocs-docs)))
+    (when docs
+      (setq-local devdocs-current-docs (list docs)))))
+
 (use-package devdocs
   :defer t
-  :hook ((python-mode     . (lambda () (setq-local devdocs-current-docs '("python~3.12"))))
-         (js-mode         . (lambda () (setq-local devdocs-current-docs '("javascript"))))
-         (typescript-mode . (lambda () (setq-local devdocs-current-docs '("typescript"))))
-         (css-mode        . (lambda () (setq-local devdocs-current-docs '("css"))))
-         (html-mode       . (lambda () (setq-local devdocs-current-docs '("html"))))
-         (rust-mode       . (lambda () (setq-local devdocs-current-docs '("rust"))))
-         (go-mode         . (lambda () (setq-local devdocs-current-docs '("go"))))
-         (c-mode          . (lambda () (setq-local devdocs-current-docs '("c"))))
-         (c++-mode        . (lambda () (setq-local devdocs-current-docs '("cpp"))))
-         (ruby-mode       . (lambda () (setq-local devdocs-current-docs '("ruby~3.3")))))
+  :hook ((python-mode python-ts-mode
+          js-mode js-ts-mode
+          typescript-mode typescript-ts-mode tsx-ts-mode
+          css-mode css-ts-mode
+          html-mode mhtml-mode mhtml-ts-mode
+          rust-mode rust-ts-mode
+          go-mode go-ts-mode
+          c-mode c-ts-mode
+          c++-mode c++-ts-mode
+          ruby-mode ruby-ts-mode)
+         . my/devdocs-setup)
   :init
   ;; Look up the symbol at point with DevDocs, falling back to the man page.
   ;; Replaces Evil's `K' with the non-Evil binding `M-s d l'.
@@ -679,9 +696,6 @@ listing took longer than `my-dired-open-slow-seconds'."
     (add-to-list 'dumb-jump-language-file-exts
                  '(:language "c++" :ext "hh"  :agtype "cc" :rgtype "cpp"))
 
-    ;; Larger ring prevents dumb-jump's double-push from landing at history start
-    (setq xref-marker-ring-length 16)
-
     ;; Force dumb-jump explicitly (bypassing LSP)
     (global-set-key (kbd "C-M-g") #'dumb-jump-go)
     (global-set-key (kbd "C-M-p") #'dumb-jump-back)
@@ -691,89 +705,11 @@ listing took longer than `my-dired-open-slow-seconds'."
     (global-set-key (kbd "M-.")   #'xref-find-definitions)
     (global-set-key (kbd "M-,")   #'xref-go-back))
 
-;; Direct search in /usr/include
-(defun my/get-system-search-paths ()
-  "Return a list of relevant system paths based on current major mode."
-  (pcase major-mode
-    ((or 'c-mode 'c-ts-mode 'c++-mode 'c++-ts-mode)
-     (seq-filter #'file-directory-p
-                 '("/usr/include"
-                   "/usr/local/include"
-                   "/usr/lib/clang")))
-    ((or 'go-mode 'go-ts-mode)
-     (seq-filter #'file-directory-p
-                 (list
-                  (when (getenv "GOROOT")
-                    (expand-file-name "src" (getenv "GOROOT")))
-                  "/usr/local/go/src"
-                  "/usr/lib/go/src")))
-    ((or 'python-mode 'python-ts-mode)
-     (seq-filter #'file-directory-p
-                 (append
-                  (list "/usr/lib/python3"
-                        "/usr/local/lib/python3")
-                  (file-expand-wildcards "/usr/lib/python3.*")
-                  (file-expand-wildcards "/usr/local/lib/python3.*"))))
-    (_
-     (seq-filter #'file-directory-p
-                 (list "/usr/include"
-                       "/usr/local/include"
-                       (when (getenv "GOROOT")
-                         (expand-file-name "src" (getenv "GOROOT")))
-                       "/usr/local/go/src")))))
-
-(defun my/search-system-headers ()
-  "Search for symbol at point in system headers/stdlib based on current major mode.
-Supports C (/usr/include), Go (GOROOT), and Python (stdlib site-packages)."
-  (interactive)
-  (let* ((symbol (thing-at-point 'symbol t))
-         (search-paths (my/get-system-search-paths))
-         (path (if (length> search-paths 1)
-                   (completing-read
-                    (format "Search '%s' in: " symbol)
-                    search-paths nil t)
-                 (car search-paths))))
-    (if (and path (file-directory-p path))
-        (let ((dumb-jump-default-project path)
-              (dumb-jump-project-denoters nil))
-          (message "Searching '%s' in %s..." symbol path)
-          (dumb-jump-go))
-      (user-error "No valid search path found for %s. Path: %s"
-                  major-mode path))))
-
-;; Find a header FILE by name in /usr/include
-(defun my/find-system-header-file ()
-  "Find a header file by name in /usr/include.
-Uses region if active, otherwise word at point (adds .h if no extension)."
-  (interactive)
-  (let* ((raw (if (use-region-p)
-                  (buffer-substring-no-properties (region-beginning) (region-end))
-                (thing-at-point 'filename t)))
-         (name (if (and raw (string-match-p "\\." raw)) raw (concat raw ".h")))
-         (results (split-string
-                   (shell-command-to-string
-                    (format "find /usr/include -name '%s' 2>/dev/null" name))
-                   "\n" t)))
-    (cond
-     ((null results)
-      (message "No header file found for: %s" name))
-     ((= 1 (length results))
-      (find-file (car results)))
-     (t
-      (find-file (completing-read (format "Find header (%s): " name) results nil t))))))
-
-(global-set-key (kbd "M-s h") #'my/search-system-headers)
-(global-set-key (kbd "M-s H") #'my/find-system-header-file)
-
-
-
   ;; Keybinding reference:
   ;; M-. / g d    → Smart jump (LSP → dumb-jump fallback)
   ;; M-, / g b    → Go back
   ;; C-M-g        → Force dumb-jump (bypass LSP)
   ;; C-M-j        → Prompt for custom search directory
-  ;; M-s h        → Search for symbol in /usr/include
-  ;; M-s H        → Find header FILE by name in /usr/include
 #+end_src
 
 ** Eglot LSP
@@ -798,7 +734,7 @@ Uses region if active, otherwise word at point (adds .h if no extension)."
   (eglot-sync-connect       nil)  ; Async connection
   :config
   (add-to-list 'eglot-server-programs
-               '((js-mode js-ts-mode typescript-mode typescript-ts-mode tsx-ts-mode)
+               `(,(my/language-modes-for 'js 'typescript 'tsx)
                  . ("typescript-language-server" "--stdio"))))
 #+end_src
 
@@ -813,24 +749,14 @@ Uses region if active, otherwise word at point (adds .h if no extension)."
   :ensure t
   :demand t
   :config
-  (setf (alist-get 'c-mode      apheleia-mode-alist) 'clang-format)
-  (setf (alist-get 'c-ts-mode   apheleia-mode-alist) 'clang-format)
-  (setf (alist-get 'c++-mode    apheleia-mode-alist) 'clang-format)
-  (setf (alist-get 'c++-ts-mode apheleia-mode-alist) 'clang-format)
-  (setf (alist-get 'python-mode     apheleia-mode-alist) 'black)
-  (setf (alist-get 'python-ts-mode  apheleia-mode-alist) 'black)
-  (setf (alist-get 'go-mode         apheleia-mode-alist) 'gofmt)
-  (setf (alist-get 'go-ts-mode      apheleia-mode-alist) 'gofmt)
-  (setf (alist-get 'js-mode         apheleia-mode-alist) 'prettier)
-  (setf (alist-get 'js-ts-mode      apheleia-mode-alist) 'prettier)
-  (setf (alist-get 'typescript-mode    apheleia-mode-alist) 'prettier)
-  (setf (alist-get 'typescript-ts-mode apheleia-mode-alist) 'prettier)
-  (setf (alist-get 'tsx-ts-mode     apheleia-mode-alist) 'prettier)
-  (setf (alist-get 'yaml-mode       apheleia-mode-alist) 'prettier)
-  (setf (alist-get 'yaml-ts-mode    apheleia-mode-alist) 'prettier)
-  (setf (alist-get 'json-mode       apheleia-mode-alist) 'prettier)
-  (setf (alist-get 'json-ts-mode    apheleia-mode-alist) 'prettier)
-  (setf (alist-get 'js-json-mode    apheleia-mode-alist) 'prettier))
+  (dolist (pair '((clang-format c c++)
+                  (black python)
+                  (gofmt go)
+                  (prettier js typescript tsx yaml json)))
+    (dolist (lang (cdr pair))
+      (dolist (mode (cdr (assq lang my/language-modes)))
+        (setf (alist-get mode apheleia-mode-alist) (car pair)))))
+  (apheleia-global-mode 1))
   #+end_src
 
 ** Major mode settings
@@ -870,69 +796,11 @@ Uses region if active, otherwise word at point (adds .h if no extension)."
 ;; regexp needed.
 
 ;; Compilation keybindings - Global
-(global-set-key (kbd "C-5") #'compile)
-(global-set-key (kbd "C-4") #'recompile)
+(global-set-key (kbd "C-c c") #'compile)
+(global-set-key (kbd "C-c r") #'recompile)
 
-;; consult-compile-errors: consult interface over the *compilation* buffer.
-;; Works without LSP - reads errors parsed by compilation-error-regexp-alist.
-;; Use instead of (or alongside) consult-flymake.
-(defun my/consult-compile-errors ()
-  "Browse compilation errors with consult.
-Reads from the current *compilation* buffer using the same error
-parser as `next-error' / `M-g n'."
-  (interactive)
-  (require 'consult)
-  (require 'compile)
-  (let ((buf (get-buffer "*compilation*")))
-    (unless buf
-      (user-error "No *compilation* buffer found - run compile first"))
-    (let ((candidates '())
-          (loc-table (make-hash-table :test 'equal)))
-      (with-current-buffer buf
-        (goto-char (point-min))
-        (while (not (eobp))
-          (and-let* ((msg (get-text-property (point) 'compilation-message)))
-            (let* ((loc  (compilation--message->loc msg))
-                   (type (compilation--message->type msg))
-                   (file (caar (compilation--loc->file-struct loc)))
-                   (line (compilation--loc->line loc))
-                   (col  (compilation--loc->col loc))
-                   (text (string-trim
-                          (buffer-substring-no-properties
-                           (line-beginning-position)
-                           (line-end-position))))
-                   (face (pcase type
-                           (0 'compilation-info)
-                           (1 'compilation-warning)
-                           (_ 'compilation-error)))
-                   (display (format "%-30s %4s:%-4s  %s"
-                                    (propertize (or file "?") 'face 'consult-file)
-                                    (propertize (number-to-string (or line 0)) 'face 'consult-line-number)
-                                    (propertize (number-to-string (or col 0))  'face 'shadow)
-                                    (propertize text 'face face))))
-              (puthash display (list file line col) loc-table)
-              (push display candidates)))
-          (forward-line 1)))
-      (if (null candidates)
-          (message "No errors found in *compilation* buffer")
-        (let* ((chosen (consult--read
-                        (nreverse candidates)
-                        :prompt "Compile error: "
-                        :category 'consult-compile-error
-                        :sort nil
-                        :require-match t))
-               (loc  (gethash chosen loc-table))
-               (file (nth 0 loc))
-               (line (nth 1 loc))
-               (col  (nth 2 loc)))
-          (when (and file (file-exists-p file))
-            (find-file file)
-            (goto-char (point-min))
-            (forward-line (1- line))
-            (when col (move-to-column col))
-            (recenter)))))))
-
-(global-set-key (kbd "C-c e") #'my/consult-compile-errors)
+;; Browse compilation errors with Consult.
+(global-set-key (kbd "C-c e") #'consult-compile-error)
 #+end_src
 
 * Debugging with Dape
@@ -963,7 +831,7 @@ parser as `next-error' / `M-g n'."
   ;; Python (debugpy) - install: pip install debugpy
   (add-to-list 'dape-configs
                `(debugpy
-                 modes (python-mode python-ts-mode)
+                 modes ,(cdr (assq 'python my/language-modes))
                  command "python"
                  command-args ("-m" "debugpy.adapter")
                  :request "launch"
@@ -974,7 +842,7 @@ parser as `next-error' / `M-g n'."
   ;; Go (delve) - install: go install github.com/go-delve/delve/cmd/dlv@latest
   (add-to-list 'dape-configs
                `(delve
-                 modes (go-mode go-ts-mode)
+                 modes ,(cdr (assq 'go my/language-modes))
                  command "dlv"
                  command-args ("dap" "--listen" "127.0.0.1:55878")
                  command-cwd dape-cwd-fn
@@ -987,7 +855,7 @@ parser as `next-error' / `M-g n'."
   ;; C/C++ via GDB
   (add-to-list 'dape-configs
                `(gdb
-                 modes (c-mode c++-mode c-ts-mode c++-ts-mode)
+                 modes ,(my/language-modes-for 'c 'c++)
                  command "gdb"
                  command-args ("-i" "dap")
                  command-cwd dape-cwd-fn
@@ -999,7 +867,7 @@ parser as `next-error' / `M-g n'."
   ;; C/C++ via LLDB (alternative to GDB)
   (add-to-list 'dape-configs
                `(lldb
-                 modes (c-mode c++-mode c-ts-mode c++-ts-mode)
+                 modes ,(my/language-modes-for 'c 'c++)
                  command "lldb-vscode"
                  command-args ()
                  command-cwd dape-cwd-fn
@@ -1011,7 +879,7 @@ parser as `next-error' / `M-g n'."
   ;; Node.js (JavaScript / TypeScript)
   (add-to-list 'dape-configs
                `(node
-                 modes (js-mode js-ts-mode typescript-mode typescript-ts-mode)
+                 modes ,(my/language-modes-for 'js 'typescript 'tsx)
                  command "node"
                  command-args ("--inspect-brk" dape-buffer-default)
                  command-cwd dape-cwd-fn
@@ -1026,12 +894,7 @@ parser as `next-error' / `M-g n'."
 (use-package org
   :ensure nil
   :defer t
-  :hook (org-mode . (lambda ()
-                      (org-indent-mode)
-                      (visual-line-mode)))
-  :bind (:map org-mode-map
-         ("C-c C-c" . org-ctrl-c-ctrl-c)
-         ("C-c '"   . org-edit-special))
+  :hook (org-mode . visual-line-mode)
   :custom
   (org-startup-indented             t)
   (org-hide-leading-stars           nil)
@@ -1070,19 +933,12 @@ parser as `next-error' / `M-g n'."
                            ((eglot--lookup-mode mode))
                            (edit-prep (intern (format "org-babel-edit-prep:%s" lang))))
                   (unless (fboundp edit-prep)
-                    (fset edit-prep #'my/org-babel-edit-prep)))))
-
-  (custom-set-faces
-   '(org-level-1        ((t (:height 1.3 :weight bold))))
-   '(org-level-2        ((t (:height 1.2 :weight semi-bold))))
-   '(org-level-3        ((t (:height 1.1 :weight semi-bold))))
-   '(org-document-title ((t (:height 1.5 :weight bold))))))
+                    (fset edit-prep #'my/org-babel-edit-prep))))))
 
 ;; Org-modern
 (use-package org-modern
   :defer t
-  :hook ((org-mode            . org-modern-mode)
-         (org-agenda-finalize . org-modern-agenda))
+  :hook (org-agenda-finalize . org-modern-agenda)
   :custom
   (org-modern-hide-stars   nil)
   (org-modern-table        nil)
@@ -1257,7 +1113,9 @@ directly instead of prompting."
           (when (not (string-empty-p server))
             (dired (format "/rpc:%s@%s:~/" user server)))))))
 
-  (global-set-key (kbd "C-S-t") #'my/tramp-from-csv))
+  ;; TTY-safe aliases; C-c C-t is shadowed in Org/Ghostel.
+  (global-set-key (kbd "C-c C-t") #'my/tramp-from-csv)
+  (global-set-key (kbd "C-c w")   #'my/tramp-from-csv))
 #+end_src
 
 * Built-in Package Improvements
@@ -1267,8 +1125,7 @@ directly instead of prompting."
   :ensure nil
   :config
   (setq uniquify-buffer-name-style  'forward
-        uniquify-strip-common-suffix t
-        uniquify-after-kill-buffer-p t))
+        uniquify-strip-common-suffix t))
 
 ;; 1. Global UI Preferences
 (use-package eldoc
@@ -1485,12 +1342,12 @@ Opens in Windows Chrome under WSL, otherwise in the default browser."
 
 *** Keybindings
 #+begin_src emacs-lisp
-(global-set-key (kbd "C-c p s") #'my/consult-sessionizer)
-(global-set-key (kbd "C-c p n") #'my/create-new-project)
-(global-set-key (kbd "C-c p r") #'my/open-github-pr)
-(global-set-key (kbd "C-S-f")   #'my/consult-sessionizer)
-(global-set-key (kbd "C-S-n")   #'my/create-new-project)
-(global-set-key (kbd "C-S-p")   #'my/open-github-pr)
+;; TTY-safe aliases.  C-c C-* is shadowed in Org/Elisp; the single-key
+;; C-c f/C-c n/C-c P forms work there.
+(global-set-key (kbd "C-c C-f") #'my/consult-sessionizer)
+(global-set-key (kbd "C-c f")   #'my/consult-sessionizer)
+(global-set-key (kbd "C-c n")   #'my/create-new-project)
+(global-set-key (kbd "C-c P")   #'my/open-github-pr)
 #+end_src
 
 * Performance Optimizations
@@ -1502,7 +1359,4 @@ Opens in Windows Chrome under WSL, otherwise in the default browser."
 
 ;; Skip font lock on input to reduce rendering overhead
 (setq redisplay-skip-fontification-on-input t)
-
-;; Collect garbage only when Emacs is idle, not mid-typing
-(run-with-idle-timer 5 t #'garbage-collect)
 #+end_src

@@ -10,7 +10,7 @@
 ;; Menudo is a dark theme featuring:
 ;; - Pure black backgrounds for code and line numbers
 ;; - Bright gray text for readability
-;; - Gold cursor
+;; - Gold cursor with Evil mode cursor color support
 ;; - Gold mode-line with bright text
 ;; - Blue and gold highlights for completion
 ;; - Red parenthesis matching
@@ -27,6 +27,7 @@
 (let* (;; Neutrals
        (menudo-fg              "#cccccc")
        (menudo-bg              "#111111")
+       (menudo-bg-tty          "#000000")
        (menudo-bg-alt          "#1e1e1e")
        (menudo-hl-line         "#2a2a2a")
        (menudo-gray-dark       "#404040")
@@ -79,21 +80,27 @@
    ;;=========================================================================
    ;; UI
    ;;=========================================================================
-   `(default           ((t (:background ,menudo-bg              :foreground ,menudo-fg))))
+   `(default           ((((type tty)) (:background ,menudo-bg-tty :foreground ,menudo-fg))
+                        (t (:background ,menudo-bg :foreground ,menudo-fg))))
    `(cursor            ((t (:background ,menudo-gold-dim))))
    `(region            ((t (:background ,menudo-green-dark))))
    `(highlight         ((t (:background ,menudo-green-dark))))
-   `(fringe            ((t (:background ,menudo-bg))))
-   `(vertical-border   ((t (:foreground ,menudo-bg))))
-   `(shadow            ((t (:foreground ,menudo-gray-dark       :background ,menudo-bg))))
+   `(fringe            ((((type tty)) (:background ,menudo-bg-tty))
+                        (t (:background ,menudo-bg))))
+   `(vertical-border   ((((type tty)) (:foreground ,menudo-gray-dark))
+                        (t (:foreground ,menudo-bg))))
+   `(shadow            ((((type tty)) (:foreground ,menudo-gray-dark :background ,menudo-bg-tty))
+                        (t (:foreground ,menudo-gray-dark :background ,menudo-bg))))
    `(minibuffer-prompt ((t (:foreground ,menudo-gold            :weight bold))))
    `(hl-line           ((t (:background ,menudo-hl-line))))
 
    ;;=========================================================================
    ;; LINE NUMBERS
    ;;=========================================================================
-   `(line-number              ((t (:foreground ,menudo-gray-dark :background ,menudo-bg))))
-   `(line-number-current-line ((t (:foreground ,menudo-gold-dark :background ,menudo-bg))))
+   `(line-number              ((((type tty)) (:foreground ,menudo-gray-dark :background ,menudo-bg-tty))
+                               (t (:foreground ,menudo-gray-dark :background ,menudo-bg))))
+   `(line-number-current-line ((((type tty)) (:foreground ,menudo-gold-dark :background ,menudo-bg-tty))
+                               (t (:foreground ,menudo-gold-dark :background ,menudo-bg))))
 
    ;;=========================================================================
    ;; FONT LOCK
@@ -155,10 +162,16 @@
    `(completions-first-difference ((t (:foreground ,menudo-gold         :weight bold))))
    `(completions-common-part      ((t (:foreground ,menudo-fg))))
 
-   `(corfu-current ((t (:background ,menudo-green-lime :foreground ,menudo-bg))))
-   `(corfu-default ((t (:background ,menudo-bg-alt))))
-   `(corfu-bar     ((t (:background ,menudo-blue))))
-   `(corfu-border  ((t (:background ,menudo-gray-dark))))
+   `(icomplete-vertical-selected-prefix-indicator-face
+     ((t (:foreground ,menudo-gold :weight bold))))
+   `(icomplete-vertical-unselected-prefix-indicator-face
+     ((t (:foreground ,menudo-gray-dark))))
+
+   ;;=========================================================================
+   ;; MINIBUFFER
+   ;;=========================================================================
+   `(minibuffer-nonselected ((t (:background ,menudo-green-dark
+                                 :foreground ,menudo-fg))))
 
    ;;=========================================================================
    ;; PARENTHESES
@@ -236,8 +249,10 @@
    `(org-tag  ((t (:foreground ,menudo-gold :weight bold))))
 
    `(org-block            ((t (:background ,menudo-bg-alt :foreground ,menudo-fg :extend t))))
-   `(org-block-begin-line ((t (:foreground ,menudo-gray   :background ,menudo-bg :extend t))))
-   `(org-block-end-line   ((t (:foreground ,menudo-gray   :background ,menudo-bg :extend t))))
+   `(org-block-begin-line ((((type tty)) (:foreground ,menudo-gray :background ,menudo-bg-tty :extend t))
+                           (t (:foreground ,menudo-gray :background ,menudo-bg :extend t))))
+   `(org-block-end-line   ((((type tty)) (:foreground ,menudo-gray :background ,menudo-bg-tty :extend t))
+                           (t (:foreground ,menudo-gray :background ,menudo-bg :extend t))))
    `(org-code             ((t (:foreground ,menudo-orange  :background ,menudo-bg-alt))))
    `(org-verbatim         ((t (:foreground ,menudo-green   :background ,menudo-bg-alt))))
 
@@ -288,14 +303,23 @@
 
 (provide-theme 'menudo)
 
-(when (or (display-graphic-p) (daemonp))
-  (enable-theme 'menudo))
+(enable-theme 'menudo)
+
+;;=========================================================================
+;; EVIL CURSOR COLORS
+;;=========================================================================
+
+(when (boundp 'evil-normal-state-cursor)
+  (setq evil-normal-state-cursor   `(,menudo-cursor-color box)
+        evil-insert-state-cursor   `(,menudo-cursor-color (bar . 6))
+        evil-visual-state-cursor   `(,menudo-cursor-color (bar . 12))
+        evil-replace-state-cursor  `(,menudo-replace-cursor-color box)
+        evil-operator-state-cursor `(,menudo-cursor-color hollow)))
 
 ;;=========================================================================
 ;; HL-LINE & CURSOR SETUP
 ;;=========================================================================
 
-(add-hook 'prog-mode-hook #'hl-line-mode)
 (setq-default cursor-in-non-selected-windows nil
               cursor-type 'box)
 
@@ -304,10 +328,9 @@
 ;;=========================================================================
 
 (defun menudo--enable-for-frame (&optional frame)
-  "Enable Menudo theme for FRAME if it is a graphical frame."
+  "Enable Menudo theme for FRAME."
   (with-selected-frame (or frame (selected-frame))
-    (when (and (display-graphic-p)
-               (not (memq 'menudo custom-enabled-themes)))
+    (unless (memq 'menudo custom-enabled-themes)
       (enable-theme 'menudo))))
 
 (add-hook 'after-make-frame-functions #'menudo--enable-for-frame)
