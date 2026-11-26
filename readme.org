@@ -73,6 +73,7 @@ the equivalents to =home.packages=.
 | Formatters        | =clang-format=, =black=, =prettier=, =gofmt=                                                 |
 | Eldoc backend     | =godef= (for =go-eldoc=)                                                                     |
 | GitHub CLI        | =gh= (optional, for =my/create-new-project=)                                                 |
+| Coding agents     | =pi= (=pi-coding-agent=) and =pi-acp= (its ACP adapter, built by nix-station)                |
 
 Tree-sitter grammars are supplied by Nix (see the Tree-sitter section).
 
@@ -1368,10 +1369,44 @@ Opens in Windows Chrome under WSL, otherwise in the default browser."
 
 Herdr is the terminal runtime for coding agents. The Emacs side lives in
 =roman/herdr.el= and connects to the running Herdr server over its Unix socket.
-The source is linked into =~/.emacs.d/herdr= by the NixOS Home Manager config.
+Nothing provisions it today: the Herdr CLI is not installed and no NixOS Home
+Manager config links the source into =~/.emacs.d/herdr=, so the block below only
+activates once both are true (an unconditional =require= aborts the rest of
+=init.el= with a file-missing error).
 
 #+begin_src emacs-lisp
-(add-to-list 'load-path (locate-user-emacs-file "herdr"))
-(require 'herdr-ui)
-(global-set-key (kbd "C-c h") #'herdr-ui)
+(when (file-directory-p (locate-user-emacs-file "herdr"))
+  (add-to-list 'load-path (locate-user-emacs-file "herdr"))
+  (require 'herdr-ui)
+  (global-set-key (kbd "C-c h") #'herdr-ui))
 #+end_src
+
+* Agent Shell (ACP)
+[[https://github.com/xenodium/agent-shell][agent-shell]] is a native comint
+buffer that drives coding agents over
+[[https://agentclientprotocol.com][ACP]] (the Agent Client Protocol), so one
+Emacs UI works with any ACP-capable agent.
+[[https://github.com/svkozak/pi-acp][pi-acp]] makes =pi= speak that protocol:
+=agent-shell= spawns =pi-acp=, which speaks ACP over stdio and runs
+=pi --mode rpc= underneath. Those sessions therefore see the same model,
+extensions, skills, prompts and MCP servers as =pi= in a terminal, and reuse
+the existing =pi= login in =~/.pi/agent= - no API key belongs here.
+
+On NixOS =pi-acp= is built by nix-station (=modules/home/pi-acp.nix=), which also
+pins the =pi= binary the adapter launches.
+
+#+begin_src emacs-lisp
+;; agent-shell comes from the package mirror like everything else; pi-acp comes
+;; from nix-station.
+(use-package agent-shell
+  :ensure t
+  :custom
+  ;; Go straight to pi.  Set this to nil to get the agent picker on every start.
+  (agent-shell-preferred-agent-config 'pi)
+  (agent-shell-pi-acp-command '("pi-acp"))
+  :bind ("C-c a" . agent-shell))
+#+end_src
+
+=M-x agent-shell-pi-start-agent= starts pi explicitly, and
+=M-x agent-shell-view-traffic= shows the ACP JSON moving between Emacs and
+=pi-acp= when something stalls.
